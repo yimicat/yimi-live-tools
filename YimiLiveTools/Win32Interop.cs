@@ -70,6 +70,13 @@ internal static class Native
     [DllImport("user32.dll")]
     public static extern bool DestroyMenu(IntPtr hMenu);
 
+    // uxtheme 未文档化导出：用于刷新经典菜单主题，避免进程主题模式错配出现「白底白字」
+    [DllImport("uxtheme.dll", EntryPoint = "#135", ExactSpelling = true)]
+    public static extern int SetPreferredAppMode(int appMode);
+
+    [DllImport("uxtheme.dll", EntryPoint = "#136", ExactSpelling = true)]
+    public static extern void FlushMenuThemes();
+
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -179,12 +186,21 @@ internal sealed class Win32Host : IDisposable
         if (Instances.TryGetValue(hWnd, out var host))
         {
             if (msg == Native.WM_HOTKEY)
+            {
                 host.HotkeyReceived?.Invoke(wParam.ToInt32());
-            else if (msg == Native.WM_APP)
+                return IntPtr.Zero;
+            }
+            if (msg == Native.WM_APP)
+            {
                 host.TrayMessage?.Invoke(lParam.ToInt32());
-            else if (TaskbarCreatedMessage != 0 && msg == TaskbarCreatedMessage)
+                return IntPtr.Zero;
+            }
+            if (TaskbarCreatedMessage != 0 && msg == TaskbarCreatedMessage)
+            {
                 host.TaskbarCreated?.Invoke();
-            return IntPtr.Zero;
+                return IntPtr.Zero;
+            }
+            // 其它消息（尤其是弹出菜单的度量/初始化消息）必须交给默认处理，不能一律吞掉返回 0
         }
         return Native.DefWindowProcW(hWnd, msg, wParam, lParam);
     }
@@ -425,6 +441,8 @@ internal sealed class TrayIcon : IDisposable
             ShowSettings?.Invoke();
         else if (code == Native.WM_RBUTTONUP)
         {
+            // Default=0 跟随系统主题；刷新菜单主题，避免白底白字看不见菜单文字
+            try { Native.SetPreferredAppMode(0); Native.FlushMenuThemes(); } catch { }
             var menu = Native.CreatePopupMenu();
             Native.AppendMenuW(menu, MF_STRING, 1, "显示设置窗口");
             Native.AppendMenuW(menu, MF_STRING, 2, "显示显示窗口");

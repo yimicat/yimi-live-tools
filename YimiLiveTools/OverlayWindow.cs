@@ -309,6 +309,12 @@ internal sealed class OverlayWindow : IDisposable
     #region 数据接口
     public void AddOrUpdate(CounterItem item)
     {
+        // 被单选开关隐藏的行不在显示窗口绘制；X/Y 等参数仍保留在配置里，取消隐藏后原位恢复
+        if (item.HiddenInOverlay)
+        {
+            Remove(item.Id);
+            return;
+        }
         if (!_labels.TryGetValue(item.Id, out var label))
         {
             label = new NumberLabel { Id = item.Id };
@@ -323,6 +329,15 @@ internal sealed class OverlayWindow : IDisposable
         label.NumberOutlineWidth = item.OutlineWidth;
         label.X = item.X;
         label.Y = item.Y;
+        Render();
+    }
+
+    // 字体下拉框方向键实时预览：只临时改显示窗口的字体，不改配置、不触发落盘
+    public void PreviewFont(string id, string fontName)
+    {
+        if (string.IsNullOrWhiteSpace(fontName)) return;
+        if (!_labels.TryGetValue(id, out var label)) return;
+        label.NumberFontName = fontName.Trim();
         Render();
     }
 

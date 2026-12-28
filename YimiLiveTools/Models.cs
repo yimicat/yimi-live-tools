@@ -8,6 +8,8 @@ namespace NumberCounter;
 internal sealed class CounterItem
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    // 行的自定义名称（列表内标识用，点击可重命名）；空则显示占位提示
+    public string Name { get; set; } = string.Empty;
     public int Value { get; set; }
     public string Hotkey { get; set; } = string.Empty;
     public int FontSize { get; set; } = 72;
@@ -25,6 +27,10 @@ internal sealed class CounterItem
     public int AddSeconds { get; set; } = 60;      // 快捷键触发时一次增加的秒数
     public bool CountdownRunning { get; set; }     // 是否正在自动递减（重启后自动继续）
     public long? DeadlineUtcTicks { get; set; }    // 运行中的目标时刻，重启后用真实时间校准
+    // 倒计时归零时自动触发的快捷键（与某行已绑定的快捷键一致则执行该行的热键效果）；空表示不触发
+    public string ZeroTriggerHotkey { get; set; } = string.Empty;
+    // 是否在透明显示窗口中隐藏这一行（默认 false 即正常显示，旧配置兼容）
+    public bool HiddenInOverlay { get; set; }
 
     // 运行期单调时钟截止（毫秒），避免用户修改系统时间导致倒计时跳变；不序列化
     [JsonIgnore] private long _monoDeadlineMs;

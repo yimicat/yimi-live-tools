@@ -25,11 +25,14 @@ public sealed partial class MainWindow : Window
     private static extern uint GetDpiForWindow(IntPtr hwnd);
 
     private static readonly string[] Titles =
-        { "编号", "数值", "时长", "增量", "快捷键", "字号", "字体", "字色", "描边色", "粗度", "操作" };
+        { "名称", "类型", "数值", "时长", "增量", "快捷键", "归零触发", "字号", "字体", "字色", "描边色", "粗度", "操作" };
 
     public MainWindow()
     {
         InitializeComponent();
+        // 名称输入框聚焦时，点击窗口内输入框以外的任意位置即完成修改（含已被控件处理的事件）
+        RootGrid.AddHandler(UIElement.PointerPressedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler(OnRootPointerPressed), true);
         _config = ConfigStore.Load();
         // 系统字体枚举开销较大，延迟到首次展开字体下拉列表时再加载
         _fontNames = new Lazy<string[]>(LoadFontNames);
@@ -38,7 +41,7 @@ public sealed partial class MainWindow : Window
         // 因此将 XAML 的 1200x660 DIP 换算为物理像素，既保证列不被裁切也避免 DWM 拉伸模糊
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         var scale = GetDpiForWindow(hwnd) / 96.0;
-        AppWindow.Resize(new Windows.Graphics.SizeInt32((int)(1200 * scale), (int)(660 * scale)));
+        AppWindow.Resize(new Windows.Graphics.SizeInt32((int)(1540 * scale), (int)(660 * scale)));
 
         _host = new Win32Host();
         _overlay = new OverlayWindow(_config);
@@ -117,6 +120,9 @@ public sealed partial class MainWindow : Window
 
         _overlay.SyncAll(_config);
         RegisterAllHotkeys();
+
+        HandCursor.ApplyAll(RootGrid);
+        RootGrid.Loaded += (_, _) => HandCursor.ApplyAll(RootGrid);
     }
 
     private static string[] LoadFontNames()
@@ -153,6 +159,19 @@ public sealed partial class MainWindow : Window
         _ = x;
     }
 
+    private void OnRootPointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        var editing = _rows.Values.FirstOrDefault(r => r.IsNameEditing);
+        if (editing is null) return;
+        var box = editing.NameEditBox;
+        var origin = box.TransformToVisual(RootGrid).TransformPoint(new Windows.Foundation.Point(0, 0));
+        var p = e.GetCurrentPoint(RootGrid).Position;
+        if (p.X >= origin.X && p.X <= origin.X + box.ActualWidth &&
+            p.Y >= origin.Y && p.Y <= origin.Y + box.ActualHeight)
+            return;
+        editing.CommitNameEdit();
+    }
+
     private static int IntValue(NumberBox box, int fallback) =>
         box.Value is double d && !double.IsNaN(d) ? (int)Math.Round(d) : fallback;
 
@@ -160,6 +179,15 @@ public sealed partial class MainWindow : Window
     {
         var row = new CounterRow(item, () => _fontNames.Value);
         row.HotkeyChanged += OnRowHotkeyChanged;
+        row.ZeroHotkeyChanged += OnRowZeroHotkeyChanged;
+        row.DisplayToggled += OnRowDisplayToggled;
+        row.NameChanged += (r, name) =>
+        {
+            r.Item.Name = name;
+            Save();
+        };
+        row.FontPreviewChanged += OnFontPreviewChanged;
+        row.FontPreviewEnded += OnFontPreviewEnded;
         row.ResetRequested += OnRowReset;
         row.RemoveRequested += OnRowRemove;
         row.GeometryChanged += OnRowGeometryChanged;
@@ -168,6 +196,8 @@ public sealed partial class MainWindow : Window
         _rows[item.Id] = row;
         RowsPanel.Children.Add(row);
         row.Index = RowsPanel.Children.Count;
+        HandCursor.ApplyAll(row);
+        row.Loaded += (_, _) => HandCursor.ApplyAll(row);
     }
 
     private void Renumber()
@@ -283,6 +313,14 @@ public sealed partial class MainWindow : Window
         Save();
     }
 
+    private void OnRowDisplayToggled(CounterRow row)
+    {
+        var item = row.Item;
+        item.HiddenInOverlay = !row.DisplaySwitch.IsOn;
+        _overlay.AddOrUpdate(item);
+        Save();
+    }
+
     private void OnRowGeometryChanged(CounterRow row)
     {
         var item = row.Item;
@@ -300,6 +338,18 @@ public sealed partial class MainWindow : Window
         item.OutlineWidth = IntValue(row.OutlineWidthBox, item.OutlineWidth);
         _overlay.AddOrUpdate(item);
         Save();
+    }
+
+    // 字体下拉框内方向键移动 → 实时预览到显示窗口（不写配置）
+    private void OnFontPreviewChanged(CounterRow row, string fontName) =>
+        _overlay.PreviewFont(row.Item.Id, fontName);
+
+    private void OnFontPreviewEnded(CounterRow row)
+    {
+        // 未提交的预览（如 Esc 或点击外部关闭）结束后，把文本与显示窗口恢复为已保存的字体
+        if (row.FontName != row.Item.FontName)
+            row.SetFontName(row.Item.FontName);
+        _overlay.PreviewFont(row.Item.Id, row.Item.FontName);
     }
 
     private void OnRowCountdownChanged(CounterRow row)
@@ -351,33 +401,57 @@ public sealed partial class MainWindow : Window
         Save();
     }
 
+    private void OnRowZeroHotkeyChanged(CounterRow row)
+    {
+        if (_suppressEvents) return;
+        // 归零触发只是"指定要执行哪个快捷键的效果"，自身不需要注册系统热键，也不与其它行判重
+        row.Item.ZeroTriggerHotkey = row.ZeroHotkeyText;
+        Save();
+    }
+
     private void OnHotkeyFired(string counterId)
     {
         var item = _config.Items.FirstOrDefault(i => i.Id == counterId);
         if (item is null) return;
+        ExecuteHotkeyEffect(item);
+        Save();
+    }
 
+    private void ExecuteHotkeyEffect(CounterItem item)
+    {
         if (item.IsCountdown)
         {
             var seconds = item.CurrentSeconds() + item.AddSeconds;
             item.TotalSeconds = seconds;
             item.StartCountdown();
-            if (_rows.TryGetValue(counterId, out var cdRow))
+            if (_rows.TryGetValue(item.Id, out var cdRow))
                 cdRow.SetSeconds(seconds);
             _overlay.AddOrUpdate(item);
         }
         else
         {
             item.Value++;
-            if (_rows.TryGetValue(counterId, out var row))
+            if (_rows.TryGetValue(item.Id, out var row))
                 row.SetValue(item.Value);
             _overlay.AddOrUpdate(item);
         }
-        Save();
+    }
+
+    private CounterItem? FindItemByHotkey(string hotkey)
+    {
+        var parsed = HotkeyUtil.TryParse(hotkey, out var mods, out var vk);
+        return _config.Items.FirstOrDefault(i =>
+        {
+            if (string.IsNullOrWhiteSpace(i.Hotkey)) return false;
+            if (!parsed) return string.Equals(i.Hotkey, hotkey, StringComparison.OrdinalIgnoreCase);
+            return HotkeyUtil.TryParse(i.Hotkey, out var otherMods, out var otherVk) &&
+                   otherMods == mods && otherVk == vk;
+        });
     }
 
     private void CountdownTimer_Tick(DispatcherQueueTimer sender, object args)
     {
-        var reachedZero = false;
+        var zeroItems = new List<CounterItem>();
         foreach (var item in _config.Items)
         {
             if (!item.IsCountdown || !item.CountdownRunning) continue;
@@ -388,10 +462,23 @@ public sealed partial class MainWindow : Window
             if (seconds <= 0)
             {
                 item.PauseCountdown();
-                reachedZero = true;
+                zeroItems.Add(item);
             }
         }
-        if (reachedZero) Save();
+        if (zeroItems.Count == 0) return;
+        Save();
+        foreach (var item in zeroItems)
+            FireZeroTrigger(item);
+    }
+
+    // 倒计时归零时触发指定快捷键：找到绑定该快捷键的行并执行其热键效果（未设置或未找到对应行则不动作）
+    private void FireZeroTrigger(CounterItem source)
+    {
+        if (string.IsNullOrWhiteSpace(source.ZeroTriggerHotkey)) return;
+        var target = FindItemByHotkey(source.ZeroTriggerHotkey);
+        if (target is null) return;
+        ExecuteHotkeyEffect(target);
+        Save();
     }
 
     private void RegisterAllHotkeys()
@@ -416,6 +503,7 @@ public sealed partial class MainWindow : Window
             CloseButtonText = "确定",
             XamlRoot = Content.XamlRoot,
         };
+        HandCursor.ApplyDialog(dialog);
         try { await dialog.ShowAsync(); } catch { }
     }
 

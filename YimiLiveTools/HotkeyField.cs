@@ -58,6 +58,7 @@ internal sealed class HotkeyField : UserControl
     {
         if (XamlRoot is null) return;
         using var dialog = new HotkeyDialog(_value) { XamlRoot = XamlRoot };
+        HandCursor.ApplyDialog(dialog);
         var result = await dialog.ShowAsync();
         if (result != ContentDialogResult.Primary || dialog.Value == _value) return;
 

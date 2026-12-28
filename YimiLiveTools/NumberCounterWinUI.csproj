@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows10.0.22621.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>NumberCounter</RootNamespace>
+    <AssemblyName>YimiLiveTools</AssemblyName>
+    <ApplicationIcon>app_icon.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <UseWinUI>true</UseWinUI>
+    <UseXamlCompilerExecutable>false</UseXamlCompilerExecutable>
+    <WindowsPackageType>None</WindowsPackageType>
+    <!-- 自带 Windows App Runtime，拷到未安装运行时的电脑也能直接启动（真绿色版） -->
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <Product>Yimi Live Tools</Product>
+    <Company>NumberCounter</Company>
+    <Version>2.0.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 只引用 WinUI 与运行时，不引入 AI / ML / Widgets / Search 等无用组件，减小自包含包体积 -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" PrivateAssets="all" />
+    <PackageReference Include="System.Drawing.Common" Version="9.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="app_icon.ico" />
+  </ItemGroup>
+
+  <!-- WinUI 3 非打包发布需带上 XAML 编译产物 .xbf 与资源索引 .pri，否则运行时 LoadComponent/Load 失败 -->
+  <Target Name="CopyXbfToPublishDir" AfterTargets="Publish">
+    <ItemGroup>
+      <_PublishedXbf Include="$(IntermediateOutputPath)*.xbf" />
+      <_PublishedPri Include="$(OutDir)$(TargetName).pri" Condition="Exists('$(OutDir)$(TargetName).pri')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_PublishedXbf)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_PublishedPri)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>
